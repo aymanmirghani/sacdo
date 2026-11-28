@@ -28,3 +28,29 @@ export async function sendSMS(to: string, body: string) {
     to,
   });
 }
+
+/**
+ * Sends a personalised message to many recipients. One bad number must not
+ * stop the rest, and sends are chunked because Twilio throttles bursts from a
+ * single sender number. Returns how many were delivered.
+ */
+export async function sendBulkSMS(
+  recipients: { phone: string; body: string }[]
+): Promise<number> {
+  const CHUNK_SIZE = 10;
+  let delivered = 0;
+
+  for (let i = 0; i < recipients.length; i += CHUNK_SIZE) {
+    const chunk = recipients.slice(i, i + CHUNK_SIZE);
+    const results = await Promise.allSettled(chunk.map((r) => sendSMS(r.phone, r.body)));
+    results.forEach((result, j) => {
+      if (result.status === 'rejected') {
+        console.error(`Failed to SMS ${chunk[j].phone}:`, result.reason?.message ?? result.reason);
+      } else {
+        delivered++;
+      }
+    });
+  }
+
+  return delivered;
+}

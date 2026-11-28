@@ -170,11 +170,14 @@ export async function markInvoicePaid(
     });
 }
 
-export async function updateAutoPayPreference(invoiceId: string, enabled: boolean) {
-  await firestore()
-    .collection(Collections.INVOICES)
-    .doc(invoiceId)
-    .update({ autoPayEnabled: enabled });
+/**
+ * Turns auto-pay on or off for a member. Updates the member-level enrollment —
+ * which seeds newly generated invoices — and all of their outstanding invoices.
+ * Omit memberId for the signed-in user; admins may pass another member's id.
+ */
+export async function setAutoPayEnrollment(enabled: boolean, memberId?: string) {
+  const fn = functions().httpsCallable('setAutoPayEnrollment');
+  await fn({ memberId: memberId ?? null, enabled });
 }
 
 export async function generateInvoicesOnDemand(memberId?: string, period?: string): Promise<{ created: number }> {
@@ -183,15 +186,23 @@ export async function generateInvoicesOnDemand(memberId?: string, period?: strin
   return result.data as { created: number };
 }
 
-export async function createPaymentIntent(invoiceId: string): Promise<{ clientSecret: string }> {
+/** Admins may pass an invoice belonging to another member (Record Payment). */
+export async function createPaymentIntent(
+  invoiceId: string,
+  enableAutoPay = false
+): Promise<{ clientSecret: string }> {
   const fn = functions().httpsCallable('createPaymentIntent');
-  const result = await fn({ invoiceId });
+  const result = await fn({ invoiceId, enableAutoPay });
   return result.data as { clientSecret: string };
 }
 
-export async function createSetupIntent(): Promise<{ setupIntentClientSecret: string }> {
+/** Omit memberId to save a card for the signed-in user; admins may pass another member's id. */
+export async function createSetupIntent(
+  memberId?: string,
+  enableAutoPay = false
+): Promise<{ setupIntentClientSecret: string }> {
   const fn = functions().httpsCallable('createSetupIntent');
-  const result = await fn({});
+  const result = await fn({ memberId: memberId ?? null, enableAutoPay });
   return result.data as { setupIntentClientSecret: string };
 }
 

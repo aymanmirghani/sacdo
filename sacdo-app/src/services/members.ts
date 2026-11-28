@@ -4,14 +4,17 @@ import { Collections } from './firebase';
 import { User, RegistrationRequest, MembershipFee, PaymentType, Payment, Event } from '../types';
 import { logAuditEntry } from './audit';
 
+// Admin accounts created by hand in the Firebase console can be missing
+// fields that approveRegistration always writes, so default them rather than
+// handing undefined to callers that expect strings.
 function toUser(doc: any): User {
   const d = doc.data();
   return {
     id: doc.id,
-    firstName: d.firstName,
-    lastName: d.lastName,
-    phone: d.phone,
-    email: d.email,
+    firstName: d.firstName ?? '',
+    lastName: d.lastName ?? '',
+    phone: d.phone ?? '',
+    email: d.email ?? '',
     role: d.role,
     isAdmin: d.IsAdmin ?? false,
     status: d.status,

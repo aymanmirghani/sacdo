@@ -28,10 +28,10 @@ export default function AdminMembersPage() {
   const filtered = members.filter((m) => {
     const q = search.toLowerCase();
     return (
-      m.firstName.toLowerCase().includes(q) ||
-      m.lastName.toLowerCase().includes(q) ||
-      m.email.toLowerCase().includes(q) ||
-      m.phone.includes(q)
+      (m.firstName ?? '').toLowerCase().includes(q) ||
+      (m.lastName ?? '').toLowerCase().includes(q) ||
+      (m.email ?? '').toLowerCase().includes(q) ||
+      (m.phone ?? '').includes(q)
     );
   });
 

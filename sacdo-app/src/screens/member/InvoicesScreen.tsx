@@ -12,7 +12,7 @@ import { useStripe } from '@stripe/stripe-react-native';
 import { Invoice } from '../../types';
 import {
   getMemberInvoices,
-  updateAutoPayPreference,
+  setAutoPayEnrollment,
   createPaymentIntent,
   createSetupIntent,
 } from '../../services/invoices';
@@ -78,11 +78,17 @@ export default function InvoicesScreen() {
   async function handleToggleAutoPay(invoice: Invoice) {
     const next = !invoice.autoPayEnabled;
 
+    // Auto-pay is a member-level setting — it applies to every outstanding invoice
+    const applyLocally = (value: boolean) =>
+      setInvoices((prev) =>
+        prev.map((inv) => (inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: value }))
+      );
+
     if (next && !user?.stripePaymentMethodId) {
       // No saved card — collect one via SetupIntent first
       setSetupId(invoice.id);
       try {
-        const { setupIntentClientSecret } = await createSetupIntent();
+        const { setupIntentClientSecret } = await createSetupIntent(undefined, true);
         const { error: initError } = await initPaymentSheet({
           setupIntentClientSecret,
           merchantDisplayName: 'SACDO',
@@ -98,11 +104,10 @@ export default function InvoicesScreen() {
           }
           return; // Don't enable auto-pay if card setup failed or was cancelled
         }
-        // Card saved — enable auto-pay on this invoice
-        await updateAutoPayPreference(invoice.id, true);
-        setInvoices((prev) =>
-          prev.map((inv) => (inv.id === invoice.id ? { ...inv, autoPayEnabled: true } : inv))
-        );
+        // Card saved — the setup_intent.succeeded webhook enrols the member, but
+        // enrol here too so the toggle reflects it without waiting on the webhook.
+        await setAutoPayEnrollment(true);
+        applyLocally(true);
       } catch {
         Alert.alert('Error', 'Failed to set up auto-pay. Please try again.');
       } finally {
@@ -110,10 +115,8 @@ export default function InvoicesScreen() {
       }
     } else {
       try {
-        await updateAutoPayPreference(invoice.id, next);
-        setInvoices((prev) =>
-          prev.map((inv) => (inv.id === invoice.id ? { ...inv, autoPayEnabled: next } : inv))
-        );
+        await setAutoPayEnrollment(next);
+        applyLocally(next);
       } catch {
         Alert.alert('Error', 'Failed to update auto-pay preference.');
       }

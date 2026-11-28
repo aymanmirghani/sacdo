@@ -11,7 +11,9 @@ import {
   TextInput,
   Menu,
   FAB,
+  Checkbox,
 } from 'react-native-paper';
+import { useStripe } from '@stripe/stripe-react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AdminStackParamList, Invoice } from '../../types';
 import {
@@ -21,6 +23,7 @@ import {
   getPeriodOptions,
   getCurrentPeriod,
   getPeriodLabel,
+  createPaymentIntent,
 } from '../../services/invoices';
 import { getPaymentTypes } from '../../services/members';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -36,6 +39,7 @@ const STATUS_COLORS: Record<string, string> = {
 export default function MemberInvoicesScreen({ route }: Props) {
   const { memberId, memberName } = route.params;
   const { user } = useAuthStore();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [paymentTypes, setPaymentTypes] = useState<string[]>([]);
@@ -48,6 +52,12 @@ export default function MemberInvoicesScreen({ route }: Props) {
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Record Payment (Stripe) dialog
+  const [recordTarget, setRecordTarget] = useState<Invoice | null>(null);
+  const [recordDialogVisible, setRecordDialogVisible] = useState(false);
+  const [enrollAutoPay, setEnrollAutoPay] = useState(false);
+  const [charging, setCharging] = useState(false);
 
   // Generate invoice dialog
   const [generateDialogVisible, setGenerateDialogVisible] = useState(false);
@@ -101,6 +111,49 @@ export default function MemberInvoicesScreen({ route }: Props) {
       Alert.alert('Error', 'Failed to mark invoice as paid.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openRecordPayment(invoice: Invoice) {
+    setRecordTarget(invoice);
+    setEnrollAutoPay(false);
+    setRecordDialogVisible(true);
+  }
+
+  async function handleRecordPayment() {
+    if (!recordTarget) return;
+    setCharging(true);
+    try {
+      // Whether the card is saved for future charges is fixed when the
+      // PaymentIntent is created, so the auto-pay choice is sent up front.
+      const { clientSecret } = await createPaymentIntent(recordTarget.id, enrollAutoPay);
+      const { error: initError } = await initPaymentSheet({
+        paymentIntentClientSecret: clientSecret,
+        merchantDisplayName: 'SACDO',
+      });
+      if (initError) {
+        Alert.alert('Error', initError.message);
+        return;
+      }
+      const { error: presentError } = await presentPaymentSheet();
+      if (presentError) {
+        if (presentError.code !== 'Canceled') {
+          Alert.alert('Payment Failed', presentError.message);
+        }
+        return;
+      }
+      setRecordDialogVisible(false);
+      Alert.alert(
+        'Payment Submitted',
+        enrollAutoPay
+          ? `The invoice will be marked paid once the payment clears, and ${memberName} is now enrolled in Auto Pay.`
+          : 'The invoice will be marked paid once the payment clears.'
+      );
+      load();
+    } catch (err: any) {
+      Alert.alert('Error', `Failed to start payment: ${err?.message ?? err}`);
+    } finally {
+      setCharging(false);
     }
   }
 
@@ -186,11 +239,14 @@ export default function MemberInvoicesScreen({ route }: Props) {
               )}
             </Card.Content>
             {item.status !== 'paid' && (
-              <Card.Actions>
+              <Card.Content style={styles.actions}>
                 <Button mode="outlined" onPress={() => openMarkPaid(item)}>
                   Mark as Paid
                 </Button>
-              </Card.Actions>
+                <Button mode="contained" onPress={() => openRecordPayment(item)}>
+                  Record Payment
+                </Button>
+              </Card.Content>
             )}
           </Card>
         )}
@@ -246,6 +302,36 @@ export default function MemberInvoicesScreen({ route }: Props) {
             <Button onPress={() => setGenerateDialogVisible(false)}>Cancel</Button>
             <Button onPress={handleGenerate} loading={generating} disabled={generating}>
               Generate
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+
+        {/* Record payment (card / bank) dialog */}
+        <Dialog visible={recordDialogVisible} onDismiss={() => setRecordDialogVisible(false)}>
+          <Dialog.Title>Record Payment</Dialog.Title>
+          <Dialog.Content>
+            <Text variant="bodyMedium" style={styles.dialogAmount}>
+              {recordTarget?.period} — ${recordTarget?.amount.toFixed(2)}
+            </Text>
+            <Text variant="bodyMedium" style={styles.dialogSubtitle}>
+              Collect {memberName}'s card or bank details and charge this invoice.
+            </Text>
+            <Checkbox.Item
+              label="Enroll in Auto Pay"
+              status={enrollAutoPay ? 'checked' : 'unchecked'}
+              onPress={() => setEnrollAutoPay((v) => !v)}
+              position="leading"
+              style={styles.checkbox}
+              labelStyle={styles.checkboxLabel}
+            />
+            <Text variant="bodySmall" style={styles.hint}>
+              Saves this payment method and charges future invoices automatically.
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setRecordDialogVisible(false)} disabled={charging}>Cancel</Button>
+            <Button onPress={handleRecordPayment} loading={charging} disabled={charging}>
+              Continue
             </Button>
           </Dialog.Actions>
         </Dialog>
@@ -331,4 +417,8 @@ const styles = StyleSheet.create({
   menuBtn: { marginBottom: 12, alignSelf: 'stretch' },
   menuBtnContent: { justifyContent: 'flex-start' },
   input: { marginBottom: 12 },
+  actions: { gap: 8, paddingTop: 12 },
+  checkbox: { paddingHorizontal: 0 },
+  checkboxLabel: { textAlign: 'left' },
+  hint: { color: '#555' },
 });

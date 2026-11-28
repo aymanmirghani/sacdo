@@ -63,6 +63,9 @@ async function main() {
     notes: `Settled by the ${paid.period} payment of ${money(paid.amount)} on ${settledOn}, which included this invoice as ${money(paid.pastDueAmount)} past due under the old rolled-forward billing. Reconciled 2026-10-11.`,
     processedBy: `${TARGET.admin.name} (reconciliation)`,
     settledByInvoiceId: TARGET.paidInvoiceId,
+    // Back-dated correction -- stop onInvoicePaid from texting the member a
+    // confirmation for a payment they made months ago.
+    suppressPaidNotification: true,
   };
 
   console.log(`${unpaid.memberName} -- invoice ${unpaid.period} (${money(unpaid.amount)})`);

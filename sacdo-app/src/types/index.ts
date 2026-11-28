@@ -15,6 +15,8 @@ export interface User {
   createdAt: Date;
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;
+  /** Member-level auto-pay enrollment; seeds autoPayEnabled on new invoices. */
+  autoPayEnabled?: boolean;
 }
 
 export interface RegistrationRequest {

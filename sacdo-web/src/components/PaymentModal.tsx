@@ -16,9 +16,19 @@ interface Props {
   mode: 'payment' | 'setup';
   onSuccess: () => void;
   onClose: () => void;
+  /** Defaults to "Pay Invoice" / "Set Up Auto Pay". */
+  title?: string;
+  subtitle?: string;
+  /** Defaults to "Pay Now" / "Save Card". */
+  submitLabel?: string;
 }
 
-function CheckoutForm({ mode, onSuccess, onClose }: Omit<Props, 'clientSecret'>) {
+function CheckoutForm({
+  mode,
+  onSuccess,
+  onClose,
+  submitLabel,
+}: Pick<Props, 'mode' | 'onSuccess' | 'onClose' | 'submitLabel'>) {
   const stripe = useStripe();
   const elements = useElements();
   const [loading, setLoading] = useState(false);
@@ -65,7 +75,7 @@ function CheckoutForm({ mode, onSuccess, onClose }: Omit<Props, 'clientSecret'>)
         disabled={loading || !stripe}
         className="w-full py-3 rounded-xl bg-[#1a3a5c] text-white font-semibold disabled:opacity-60"
       >
-        {loading ? 'Processing…' : mode === 'payment' ? 'Pay Now' : 'Save Card'}
+        {loading ? 'Processing…' : submitLabel ?? (mode === 'payment' ? 'Pay Now' : 'Save Card')}
       </button>
       <button
         type="button"
@@ -79,23 +89,34 @@ function CheckoutForm({ mode, onSuccess, onClose }: Omit<Props, 'clientSecret'>)
   );
 }
 
-export default function PaymentModal({ clientSecret, mode, onSuccess, onClose }: Props) {
+export default function PaymentModal({
+  clientSecret,
+  mode,
+  onSuccess,
+  onClose,
+  title,
+  subtitle,
+  submitLabel,
+}: Props) {
   return (
     /* Backdrop */
     <div
-      className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 bg-black/50 z-[210] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-6">
-        <h2 className="text-lg font-semibold text-[#1a3a5c] mb-4">
-          {mode === 'payment' ? 'Pay Invoice' : 'Set Up Auto Pay'}
+      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-6 max-h-[90vh] overflow-y-auto">
+        <h2 className="text-lg font-semibold text-[#1a3a5c]">
+          {title ?? (mode === 'payment' ? 'Pay Invoice' : 'Set Up Auto Pay')}
         </h2>
-        <Elements
-          stripe={stripePromise}
-          options={{ clientSecret, appearance: { theme: 'stripe' } }}
-        >
-          <CheckoutForm mode={mode} onSuccess={onSuccess} onClose={onClose} />
-        </Elements>
+        {subtitle && <p className="text-sm text-gray-500 mb-4">{subtitle}</p>}
+        <div className={subtitle ? '' : 'mt-4'}>
+          <Elements
+            stripe={stripePromise}
+            options={{ clientSecret, appearance: { theme: 'stripe' } }}
+          >
+            <CheckoutForm mode={mode} onSuccess={onSuccess} onClose={onClose} submitLabel={submitLabel} />
+          </Elements>
+        </div>
       </div>
     </div>
   );

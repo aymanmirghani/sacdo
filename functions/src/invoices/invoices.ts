@@ -1,9 +1,18 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
 import { processAutoPayInvoices } from '../payments/stripe';
+import { sendSMS, sendBulkSMS, isTestPhoneNumber } from '../notifications/sms';
 
 const db = admin.firestore();
+
+const TWILIO_SECRETS = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_PHONE_NUMBER'];
+
+const money = (n: number) => `$${Number(n ?? 0).toFixed(2)}`;
+
+const dateLabel = (d: Date) =>
+  d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 // Admins may generate invoices for the current month, the 6 months before it,
 // and the 6 months after it.
@@ -39,6 +48,7 @@ async function buildAndCreateInvoices(
   let created = 0;
   const batch = db.batch();
   const fcmTokens: { token: string; memberName: string }[] = [];
+  const smsRecipients: { phone: string; body: string }[] = [];
 
   for (const memberDoc of members) {
     const member = memberDoc.data();
@@ -72,7 +82,8 @@ async function buildAndCreateInvoices(
       invoiceDate: admin.firestore.Timestamp.fromDate(now),
       dueDate: admin.firestore.Timestamp.fromDate(dueDate),
       status: 'pending',
-      autoPayEnabled: false,
+      // Members enrolled in auto-pay get it on by default for every new invoice
+      autoPayEnabled: member.autoPayEnabled === true,
       generatedBy,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -81,6 +92,17 @@ async function buildAndCreateInvoices(
 
     if (member.fcmToken) {
       fcmTokens.push({ token: member.fcmToken, memberName });
+    }
+
+    // Most members are on the PWA, which never registers an FCM token, so SMS
+    // is what actually reaches them.
+    if (member.phone && !isTestPhoneNumber(member.phone)) {
+      smsRecipients.push({
+        phone: member.phone,
+        body: member.autoPayEnabled === true
+          ? `SACDO: Your ${period} invoice for ${money(baseAmount)} is ready. It will be charged automatically to your saved payment method — nothing to do.`
+          : `SACDO: Your ${period} invoice for ${money(baseAmount)} is ready, due ${dateLabel(dueDate)}. Open the SACDO app to pay.`,
+      });
     }
   }
 
@@ -98,6 +120,11 @@ async function buildAndCreateInvoices(
     }).catch(() => {}); // ignore stale tokens
   }
 
+  if (smsRecipients.length > 0) {
+    const delivered = await sendBulkSMS(smsRecipients);
+    console.log(`Invoice SMS for ${period}: delivered ${delivered}/${smsRecipients.length}.`);
+  }
+
   // Charge any pending/overdue invoices that have auto-pay enabled
   await processAutoPayInvoices();
 
@@ -106,7 +133,7 @@ async function buildAndCreateInvoices(
 
 // Scheduled: runs daily, generates invoices on the configured day
 export const generateMonthlyInvoices = onSchedule(
-  { schedule: 'every day 08:00', secrets: ['STRIPE_SECRET_KEY'] },
+  { schedule: 'every day 08:00', secrets: ['STRIPE_SECRET_KEY', ...TWILIO_SECRETS] },
   async () => {
   const configDoc = await db.collection('invoiceConfig').doc('default').get();
   if (!configDoc.exists) {
@@ -134,7 +161,9 @@ export const generateMonthlyInvoices = onSchedule(
 );
 
 // On-demand: admin triggers generation for one or all members
-export const generateInvoicesOnDemand = onCall({ secrets: ['STRIPE_SECRET_KEY'] }, async (request) => {
+export const generateInvoicesOnDemand = onCall(
+  { secrets: ['STRIPE_SECRET_KEY', ...TWILIO_SECRETS] },
+  async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
 
   const callerDoc = await db.collection('users').doc(request.auth.uid).get();
@@ -191,3 +220,40 @@ export const generateInvoicesOnDemand = onCall({ secrets: ['STRIPE_SECRET_KEY'] 
   const created = await buildAndCreateInvoices(memberDocs, config, invoiceDate, adminName);
   return { created };
 });
+
+// Confirms payment to the member however the invoice got settled — a member
+// paying in the app, auto-pay, an admin recording a card payment, or an admin
+// marking it paid by hand (which writes to Firestore directly from the client,
+// so a document trigger is the only place that catches every path).
+export const onInvoicePaid = onDocumentUpdated(
+  { document: 'invoices/{invoiceId}', secrets: TWILIO_SECRETS },
+  async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!before || !after) return;
+
+    // Only on the transition into 'paid'
+    if (before.status === 'paid' || after.status !== 'paid') return;
+
+    // Back-dated bookkeeping corrections set this so the member is not told
+    // about a payment they did not just make. See scripts/.
+    if (after.suppressPaidNotification === true) {
+      console.log(`Invoice ${event.params.invoiceId} marked paid with notifications suppressed.`);
+      return;
+    }
+
+    const memberDoc = await db.collection('users').doc(after.memberId).get();
+    const phone = memberDoc.data()?.phone;
+    if (!phone || isTestPhoneNumber(phone)) return;
+
+    const via = after.paymentMethod ? ` via ${after.paymentMethod}` : '';
+    const body = `SACDO: Payment of ${money(after.amount)} received${via} for your ${after.period} invoice. Thank you!`;
+
+    try {
+      await sendSMS(phone, body);
+      console.log(`Payment confirmation sent for invoice ${event.params.invoiceId}.`);
+    } catch (err: any) {
+      console.error(`Failed to SMS payment confirmation for ${event.params.invoiceId}:`, err?.message ?? err);
+    }
+  }
+);

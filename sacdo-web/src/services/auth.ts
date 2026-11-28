@@ -50,6 +50,7 @@ export async function loadCurrentUser(): Promise<User | null> {
     createdAt: data.createdAt?.toDate(),
     stripeCustomerId: data.stripeCustomerId,
     stripePaymentMethodId: data.stripePaymentMethodId,
+    autoPayEnabled: data.autoPayEnabled ?? false,
   };
 }
 

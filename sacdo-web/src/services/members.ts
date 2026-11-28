@@ -72,12 +72,15 @@ export async function getAllMembers(): Promise<User[]> {
     orderBy('lastName')
   );
   const snap = await getDocs(q);
+  // Admin accounts created by hand in the Firebase console can be missing
+  // fields that approveRegistration always writes, so default them rather than
+  // handing undefined to callers that expect strings.
   return snap.docs.map((d) => ({
     id: d.id,
-    firstName: d.data().firstName,
-    lastName: d.data().lastName,
-    phone: d.data().phone,
-    email: d.data().email,
+    firstName: d.data().firstName ?? '',
+    lastName: d.data().lastName ?? '',
+    phone: d.data().phone ?? '',
+    email: d.data().email ?? '',
     role: d.data().role,
     isAdmin: d.data().IsAdmin ?? false,
     status: d.data().status,

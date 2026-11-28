@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { useAuthStore } from '../../store/useAuthStore';
 import {
   getMemberInvoices,
-  updateAutoPayPreference,
+  setAutoPayEnrollment,
   createPaymentIntent,
   createSetupIntent,
 } from '../../services/invoices';
@@ -59,13 +59,14 @@ export default function MemberInvoicesPage() {
     setActionId(invoice.id);
     try {
       if (next && !user?.stripePaymentMethodId) {
-        // No saved card — set up one first
-        const { setupIntentClientSecret } = await createSetupIntent();
+        // No saved card — set up one first; the webhook enrolls once it succeeds
+        const { setupIntentClientSecret } = await createSetupIntent(undefined, true);
         setPayment({ clientSecret: setupIntentClientSecret, mode: 'setup', invoiceId: invoice.id });
       } else {
-        await updateAutoPayPreference(invoice.id, next);
+        // Auto-pay is a member-level setting — it applies to every outstanding invoice
+        await setAutoPayEnrollment(next);
         setInvoices((prev) =>
-          prev.map((inv) => inv.id === invoice.id ? { ...inv, autoPayEnabled: next } : inv)
+          prev.map((inv) => inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: next })
         );
       }
     } catch {
@@ -76,12 +77,14 @@ export default function MemberInvoicesPage() {
   }
 
   async function handlePaymentSuccess() {
+    const mode = payment?.mode;
     setPayment(null);
-    if (payment?.mode === 'setup') {
-      // Card saved — now enable auto-pay on the invoice
-      await updateAutoPayPreference(payment.invoiceId, true);
+    if (mode === 'setup') {
+      // Card saved — the setup_intent.succeeded webhook enrols the member, but
+      // enrol here too so the toggle reflects it without waiting on the webhook.
+      await setAutoPayEnrollment(true);
       setInvoices((prev) =>
-        prev.map((inv) => inv.id === payment.invoiceId ? { ...inv, autoPayEnabled: true } : inv)
+        prev.map((inv) => inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: true })
       );
     } else {
       await load();

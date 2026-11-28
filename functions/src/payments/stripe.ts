@@ -10,6 +10,41 @@ function getStripe() {
   return new Stripe(key);
 }
 
+async function getCaller(uid: string): Promise<admin.firestore.DocumentData> {
+  const doc = await db.collection('users').doc(uid).get();
+  if (!doc.exists) throw new HttpsError('not-found', 'User not found.');
+  return doc.data()!;
+}
+
+function isAdminUser(user: admin.firestore.DocumentData): boolean {
+  return user.IsAdmin === true && user.status === 'active';
+}
+
+// Auto-pay is a member-level enrollment mirrored onto each of their invoices:
+// invoice generation seeds new invoices from users/{id}.autoPayEnabled, and
+// processAutoPayInvoices charges off the per-invoice flag.
+async function applyAutoPayEnrollment(
+  memberId: string,
+  enabled: boolean,
+  paymentMethodId?: string | null
+): Promise<void> {
+  const update: Record<string, unknown> = { autoPayEnabled: enabled };
+  if (paymentMethodId) update.stripePaymentMethodId = paymentMethodId;
+  await db.collection('users').doc(memberId).update(update);
+
+  const snap = await db
+    .collection('invoices')
+    .where('memberId', '==', memberId)
+    .where('status', 'in', ['pending', 'overdue'])
+    .get();
+
+  if (snap.empty) return;
+
+  const batch = db.batch();
+  snap.docs.forEach((d) => batch.update(d.ref, { autoPayEnabled: enabled }));
+  await batch.commit();
+}
+
 async function getOrCreateStripeCustomer(userId: string): Promise<string> {
   const userRef = db.collection('users').doc(userId);
   const userDoc = await userRef.get();
@@ -45,27 +80,45 @@ export const createPaymentIntent = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
 
-    const { invoiceId } = request.data as { invoiceId: string };
+    const { invoiceId, enableAutoPay } = request.data as { invoiceId: string; enableAutoPay?: boolean };
     if (!invoiceId) throw new HttpsError('invalid-argument', 'invoiceId is required.');
 
     const invoiceDoc = await db.collection('invoices').doc(invoiceId).get();
     if (!invoiceDoc.exists) throw new HttpsError('not-found', 'Invoice not found.');
     const invoice = invoiceDoc.data()!;
 
-    if (invoice.memberId !== request.auth.uid) throw new HttpsError('permission-denied', 'Access denied.');
     if (invoice.status === 'paid') throw new HttpsError('failed-precondition', 'Invoice is already paid.');
 
-    const customerId = await getOrCreateStripeCustomer(request.auth.uid);
+    const callerId = request.auth.uid;
+    // Admins may take a payment on behalf of a member ("Record Payment").
+    let processedBy = '';
+    if (invoice.memberId !== callerId) {
+      const caller = await getCaller(callerId);
+      if (!isAdminUser(caller)) throw new HttpsError('permission-denied', 'Access denied.');
+      processedBy = `${caller.firstName} ${caller.lastName}`;
+    }
+
+    // Always charge the member's own Stripe customer, never the admin's.
+    const customerId = await getOrCreateStripeCustomer(invoice.memberId);
     const stripe = getStripe();
+    const saveForAutoPay = enableAutoPay === true;
 
     const paymentIntent = await stripe.paymentIntents.create(
       {
         amount: Math.round(invoice.amount * 100), // dollars → cents
         currency: 'usd',
         customer: customerId,
-        metadata: { invoiceId },
+        ...(saveForAutoPay ? { setup_future_usage: 'off_session' as const } : {}),
+        metadata: {
+          invoiceId,
+          memberId: invoice.memberId,
+          enableAutoPay: saveForAutoPay ? '1' : '0',
+          ...(processedBy ? { processedBy } : {}),
+        },
       },
-      { idempotencyKey: invoiceId }
+      // Keyed per caller + intent so an admin's recorded payment never collides
+      // with a PaymentIntent the member already started for the same invoice.
+      { idempotencyKey: `${invoiceId}-${callerId}${saveForAutoPay ? '-autopay' : ''}` }
     );
 
     return { clientSecret: paymentIntent.client_secret };
@@ -77,17 +130,47 @@ export const createSetupIntent = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
 
-    const customerId = await getOrCreateStripeCustomer(request.auth.uid);
+    const { memberId, enableAutoPay } = (request.data ?? {}) as {
+      memberId?: string | null;
+      enableAutoPay?: boolean;
+    };
+
+    // Admins may save a card on a member's behalf.
+    const targetId = memberId || request.auth.uid;
+    if (targetId !== request.auth.uid) {
+      const caller = await getCaller(request.auth.uid);
+      if (!isAdminUser(caller)) throw new HttpsError('permission-denied', 'Access denied.');
+    }
+
+    const customerId = await getOrCreateStripeCustomer(targetId);
     const stripe = getStripe();
 
     const setupIntent = await stripe.setupIntents.create({
       customer: customerId,
-      metadata: { userId: request.auth.uid },
+      metadata: { userId: targetId, enableAutoPay: enableAutoPay === true ? '1' : '0' },
     });
 
     return { setupIntentClientSecret: setupIntent.client_secret };
   }
 );
+
+// Turns a member's auto-pay enrollment on or off. Callable by the member
+// themselves or by any admin.
+export const setAutoPayEnrollment = onCall(async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+
+  const { memberId, enabled } = request.data as { memberId?: string | null; enabled: boolean };
+  if (typeof enabled !== 'boolean') throw new HttpsError('invalid-argument', 'enabled must be a boolean.');
+
+  const targetId = memberId || request.auth.uid;
+  if (targetId !== request.auth.uid) {
+    const caller = await getCaller(request.auth.uid);
+    if (!isAdminUser(caller)) throw new HttpsError('permission-denied', 'Access denied.');
+  }
+
+  await applyAutoPayEnrollment(targetId, enabled);
+  return { enabled };
+});
 
 export const handleStripeWebhook = onRequest(
   { secrets: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'] },
@@ -122,7 +205,15 @@ export const handleStripeWebhook = onRequest(
               paidDate: admin.firestore.FieldValue.serverTimestamp(),
               paymentMethod: 'Credit Card',
               stripePaymentIntentId: pi.id,
+              // Present only when an admin recorded the payment for the member.
+              ...(pi.metadata?.processedBy ? { processedBy: pi.metadata.processedBy } : {}),
             });
+          }
+          if (pi.metadata?.enableAutoPay === '1' && pi.metadata?.memberId) {
+            const paymentMethodId: string | null = pi.payment_method
+              ? (typeof pi.payment_method === 'string' ? pi.payment_method : pi.payment_method.id)
+              : null;
+            await applyAutoPayEnrollment(pi.metadata.memberId, true, paymentMethodId);
           }
           break;
         }
@@ -138,7 +229,11 @@ export const handleStripeWebhook = onRequest(
             ? (typeof si.payment_method === 'string' ? si.payment_method : si.payment_method.id)
             : null;
           if (userId && paymentMethodId) {
-            await db.collection('users').doc(userId).update({ stripePaymentMethodId: paymentMethodId });
+            if (si.metadata?.enableAutoPay === '1') {
+              await applyAutoPayEnrollment(userId, true, paymentMethodId);
+            } else {
+              await db.collection('users').doc(userId).update({ stripePaymentMethodId: paymentMethodId });
+            }
           }
           break;
         }

@@ -44,10 +44,10 @@ export default function MembersListScreen() {
     setFiltered(
       members.filter(
         (m) =>
-          m.firstName.toLowerCase().includes(q) ||
-          m.lastName.toLowerCase().includes(q) ||
-          m.email.toLowerCase().includes(q) ||
-          m.phone.includes(q)
+          (m.firstName ?? '').toLowerCase().includes(q) ||
+          (m.lastName ?? '').toLowerCase().includes(q) ||
+          (m.email ?? '').toLowerCase().includes(q) ||
+          (m.phone ?? '').includes(q)
       )
     );
   }, [search, members]);

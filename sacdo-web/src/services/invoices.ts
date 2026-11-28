@@ -136,20 +136,33 @@ export async function markInvoicePaid(
   });
 }
 
-export async function updateAutoPayPreference(invoiceId: string, enabled: boolean): Promise<void> {
-  await updateDoc(doc(db, Collections.INVOICES, invoiceId), { autoPayEnabled: enabled });
-}
-
-export async function createPaymentIntent(invoiceId: string): Promise<{ clientSecret: string }> {
+/** Admins may pass an invoice belonging to another member (Record Payment). */
+export async function createPaymentIntent(
+  invoiceId: string,
+  enableAutoPay = false
+): Promise<{ clientSecret: string }> {
   const fn = httpsCallable(functions, 'createPaymentIntent');
-  const result = await fn({ invoiceId });
+  const result = await fn({ invoiceId, enableAutoPay });
   return result.data as { clientSecret: string };
 }
 
-export async function createSetupIntent(): Promise<{ setupIntentClientSecret: string }> {
+/** Omit memberId to save a card for the signed-in user; admins may pass another member's id. */
+export async function createSetupIntent(
+  memberId?: string,
+  enableAutoPay = false
+): Promise<{ setupIntentClientSecret: string }> {
   const fn = httpsCallable(functions, 'createSetupIntent');
-  const result = await fn({});
+  const result = await fn({ memberId: memberId ?? null, enableAutoPay });
   return result.data as { setupIntentClientSecret: string };
+}
+
+/**
+ * Turns auto-pay on or off for a member. Updates the member-level enrollment —
+ * which seeds newly generated invoices — and all of their outstanding invoices.
+ */
+export async function setAutoPayEnrollment(enabled: boolean, memberId?: string): Promise<void> {
+  const fn = httpsCallable(functions, 'setAutoPayEnrollment');
+  await fn({ memberId: memberId ?? null, enabled });
 }
 
 // ─── Admin ────────────────────────────────────────────────────────────────────
