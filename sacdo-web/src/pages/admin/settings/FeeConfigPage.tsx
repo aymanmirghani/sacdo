@@ -1,38 +1,50 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, Pencil } from 'lucide-react';
-import { getMembershipFees, upsertMembershipFee } from '../../../services/members';
+import { getMembershipFees, upsertMembershipFee, getMembershipTypes } from '../../../services/members';
 import { useAuthStore } from '../../../store/useAuthStore';
-import type { MembershipFee } from '../../../types';
+import type { MembershipFee, MembershipType } from '../../../types';
 
-type Form = { membershipType: string; amount: string; description: string };
+type Form = { membershipTypeId: string; amount: string; description: string };
 
 export default function FeeConfigPage() {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const [fees, setFees] = useState<MembershipFee[]>([]);
+  const [types, setTypes] = useState<MembershipType[]>([]);
   const [loading, setLoading] = useState(true);
   const [showDialog, setShowDialog] = useState(false);
   const [editingFee, setEditingFee] = useState<MembershipFee | null>(null);
-  const [form, setForm] = useState<Form>({ membershipType: '', amount: '', description: '' });
+  const [form, setForm] = useState<Form>({ membershipTypeId: '', amount: '', description: '' });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  async function load() { setLoading(true); setFees(await getMembershipFees()); setLoading(false); }
+  const typeName = (id: string) => types.find((t) => t.id === id)?.name ?? 'Unknown type';
+  // Types that don't already have a fee mapped — the only ones selectable for a new fee.
+  const unmappedTypes = types.filter((t) => !fees.some((f) => f.membershipTypeId === t.id));
+
+  async function load() {
+    setLoading(true);
+    const [f, t] = await Promise.all([getMembershipFees(), getMembershipTypes()]);
+    setFees(f);
+    setTypes(t);
+    setLoading(false);
+  }
   useEffect(() => { load(); }, []);
 
-  function openNew() { setEditingFee(null); setForm({ membershipType: '', amount: '', description: '' }); setFormError(''); setShowDialog(true); }
-  function openEdit(f: MembershipFee) { setEditingFee(f); setForm({ membershipType: f.membershipType, amount: f.amount.toString(), description: f.description }); setFormError(''); setShowDialog(true); }
+  function openNew() { setEditingFee(null); setForm({ membershipTypeId: unmappedTypes[0]?.id ?? '', amount: '', description: '' }); setFormError(''); setShowDialog(true); }
+  function openEdit(f: MembershipFee) { setEditingFee(f); setForm({ membershipTypeId: f.membershipTypeId, amount: f.amount.toString(), description: f.description }); setFormError(''); setShowDialog(true); }
 
   async function handleSave() {
-    if (!form.membershipType.trim() || !form.amount.trim()) { setFormError('Membership type and amount are required.'); return; }
+    if (!form.membershipTypeId || !form.amount.trim()) { setFormError('Membership type and amount are required.'); return; }
     const amount = parseFloat(form.amount);
-    if (isNaN(amount) || amount <= 0) { setFormError('Amount must be a positive number.'); return; }
+    if (isNaN(amount) || amount < 0) { setFormError('Amount must be zero or a positive number.'); return; }
     setSaving(true);
     try {
       await upsertMembershipFee(
-        { id: editingFee?.id ?? undefined, membershipType: form.membershipType.trim(), amount, description: form.description.trim() },
-        { id: user!.id, name: `${user!.firstName} ${user!.lastName}` }
+        { id: editingFee?.id ?? undefined, membershipTypeId: form.membershipTypeId, amount, description: form.description.trim() },
+        { id: user!.id, name: `${user!.firstName} ${user!.lastName}` },
+        typeName(form.membershipTypeId)
       );
       setShowDialog(false);
       load();
@@ -57,7 +69,7 @@ export default function FeeConfigPage() {
          fees.map((f) => (
           <div key={f.id} className="bg-white rounded-xl p-4 shadow-sm flex justify-between items-center">
             <div>
-              <p className="font-semibold text-gray-800">{f.membershipType}</p>
+              <p className="font-semibold text-gray-800">{typeName(f.membershipTypeId)}</p>
               {f.description && <p className="text-sm text-gray-500">{f.description}</p>}
             </div>
             <div className="flex items-center gap-3">
@@ -75,18 +87,32 @@ export default function FeeConfigPage() {
             <h2 className="text-lg font-semibold text-white">{editingFee ? 'Edit Fee' : 'New Fee Type'}</h2>
           </div>
           <div className="flex-1 overflow-y-auto px-6 py-6">
-            {[
-              { label: 'Membership Type *', key: 'membershipType' as const, type: 'text', placeholder: 'e.g. Annual' },
-              { label: 'Amount ($) *',      key: 'amount'         as const, type: 'number', placeholder: '0.00' },
-              { label: 'Description',       key: 'description'    as const, type: 'text', placeholder: '' },
-            ].map(({ label, key, type, placeholder }) => (
-              <div key={key} className="mb-4">
-                <label className="block text-sm text-gray-600 mb-1">{label}</label>
-                <input type={type} placeholder={placeholder} value={form[key]}
-                  onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-                  className="w-full border border-gray-300 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c]" />
-              </div>
-            ))}
+            <div className="mb-4">
+              <label className="block text-sm text-gray-600 mb-1">Membership Type *</label>
+              {editingFee ? (
+                <p className="w-full border border-gray-200 bg-gray-50 rounded-xl px-3 py-3 text-sm text-gray-600">{typeName(form.membershipTypeId)}</p>
+              ) : (
+                <select value={form.membershipTypeId} onChange={(e) => setForm({ ...form, membershipTypeId: e.target.value })}
+                  className="w-full border border-gray-300 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c] bg-white">
+                  {unmappedTypes.length === 0
+                    ? <option value="">No unmapped membership types</option>
+                    : unmappedTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              )}
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm text-gray-600 mb-1">Amount ($) *</label>
+              <input type="number" placeholder="0.00" value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                className="w-full border border-gray-300 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c]" />
+              <p className="text-xs text-gray-400 mt-1">A $0.00 fee means members of this type are never invoiced.</p>
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm text-gray-600 mb-1">Description</label>
+              <input type="text" value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="w-full border border-gray-300 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c]" />
+            </div>
             {formError && <p className="text-red-600 text-sm">{formError}</p>}
           </div>
           <div className="shrink-0 px-6 py-4 border-t border-gray-200 flex gap-3 safe-bottom bg-white">

@@ -24,6 +24,17 @@ export interface User {
   stripePaymentMethodId?: string;
   /** Member-level auto-pay enrollment; seeds autoPayEnabled on new invoices. */
   autoPayEnabled?: boolean;
+  /** References a membershipTypes doc; drives which fee mapping prices this member's invoices. */
+  membershipTypeId?: string;
+}
+
+export interface MembershipType {
+  id: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface RegistrationRequest {
@@ -41,7 +52,8 @@ export interface RegistrationRequest {
 
 export interface MembershipFee {
   id: string;
-  membershipType: string;
+  /** References a membershipTypes doc; one fee mapping per type. */
+  membershipTypeId: string;
   amount: number;
   description: string;
   updatedAt: Date;
@@ -110,7 +122,6 @@ export interface AuditLogEntry {
 export interface InvoiceConfig {
   generationDay: number;
   dueDay: number;
-  membershipType: string;
   updatedAt: Date;
   updatedBy: string;
 }

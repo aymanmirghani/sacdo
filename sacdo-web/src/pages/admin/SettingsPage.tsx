@@ -2,10 +2,11 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 
 const items = [
-  { label: 'Membership Fees', to: '/admin/settings/fees' },
-  { label: 'Payment Types',   to: '/admin/settings/payment-types' },
-  { label: 'Invoice Config',  to: '/admin/settings/invoice-config' },
-  { label: 'Audit Log',       to: '/admin/settings/audit-log' },
+  { label: 'Membership Types', to: '/admin/settings/membership-types' },
+  { label: 'Membership Fees',  to: '/admin/settings/fees' },
+  { label: 'Payment Types',    to: '/admin/settings/payment-types' },
+  { label: 'Invoice Config',   to: '/admin/settings/invoice-config' },
+  { label: 'Audit Log',        to: '/admin/settings/audit-log' },
 ];
 
 export default function AdminSettingsPage() {

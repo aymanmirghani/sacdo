@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react';
-import { getMembershipFees, getMemberPayments } from '../../services/members';
+import { getMembershipFees, getMembershipTypes, getMemberPayments } from '../../services/members';
 import { useAuthStore } from '../../store/useAuthStore';
-import type { MembershipFee, Payment } from '../../types';
+import type { MembershipFee, MembershipType, Payment } from '../../types';
 
 const fmt = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 export default function MemberFeesPage() {
   const { user } = useAuthStore();
   const [fees, setFees] = useState<MembershipFee[]>([]);
+  const [types, setTypes] = useState<MembershipType[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const typeName = (id: string) => types.find((t) => t.id === id)?.name ?? 'Unknown type';
+
   useEffect(() => {
-    Promise.all([getMembershipFees(), getMemberPayments(user!.id)]).then(([f, p]) => {
+    Promise.all([getMembershipFees(), getMembershipTypes(), getMemberPayments(user!.id)]).then(([f, t, p]) => {
       setFees(f);
+      setTypes(t);
       setPayments(p);
       setLoading(false);
     });
@@ -38,7 +42,7 @@ export default function MemberFeesPage() {
               <div key={fee.id} className="bg-white rounded-xl p-4 mb-2 shadow-sm">
                 <div className="flex justify-between items-start">
                   <div>
-                    <p className="font-semibold text-gray-800">{fee.membershipType}</p>
+                    <p className="font-semibold text-gray-800">{typeName(fee.membershipTypeId)}</p>
                     {fee.description && <p className="text-sm text-gray-500">{fee.description}</p>}
                   </div>
                   <p className="text-lg font-bold text-[#1a3a5c]">{fmt(fee.amount)}</p>

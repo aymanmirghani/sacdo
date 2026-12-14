@@ -1,13 +1,20 @@
 import { useAuthStore } from '../../store/useAuthStore';
 import { signOut } from '../../services/auth';
 import { isBiometricEnabled, disableBiometric } from '../../services/biometric';
-import { useState } from 'react';
+import { getMembershipTypes } from '../../services/members';
+import { useEffect, useState } from 'react';
+import type { MembershipType } from '../../types';
 
 export default function MemberProfilePage() {
   const { user, clear } = useAuthStore();
   const [biometricEnabled, setBiometricEnabled] = useState(isBiometricEnabled());
+  const [types, setTypes] = useState<MembershipType[]>([]);
+
+  useEffect(() => { getMembershipTypes().then(setTypes); }, []);
 
   if (!user) return null;
+
+  const membershipTypeName = types.find((t) => t.id === user.membershipTypeId)?.name ?? '—';
 
   async function handleSignOut() {
     await signOut();
@@ -44,10 +51,11 @@ export default function MemberProfilePage() {
 
           <div className="flex flex-col gap-3">
             {[
-              { label: 'Phone',        value: user.phone },
-              { label: 'Email',        value: user.email },
-              { label: 'Member since', value: user.createdAt?.toLocaleDateString() },
-              { label: 'Status',       value: user.status },
+              { label: 'Phone',            value: user.phone },
+              { label: 'Email',            value: user.email },
+              { label: 'Membership Type',  value: membershipTypeName },
+              { label: 'Member since',     value: user.createdAt?.toLocaleDateString() },
+              { label: 'Status',           value: user.status },
             ].map(({ label, value }) => (
               <div key={label}>
                 <p className="text-xs text-gray-400 mb-0.5">{label}</p>

@@ -25,6 +25,12 @@ service cloud.firestore {
       allow read, update: if isAdmin();
     }
 
+    // Membership types: all active members can read; only admins write
+    match /membershipTypes/{typeId} {
+      allow read: if isActiveMember();
+      allow write: if isAdmin();
+    }
+
     // Membership fees: all active members can read; only admins write
     match /membershipFees/{feeId} {
       allow read: if isActiveMember();

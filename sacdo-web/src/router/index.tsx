@@ -22,6 +22,7 @@ import AdminMemberDetailPage from '../pages/admin/MemberDetailPage';
 import AdminEventsPage from '../pages/admin/EventsPage';
 import AdminSettingsPage from '../pages/admin/SettingsPage';
 import InvoiceListPage from '../pages/admin/InvoiceListPage';
+import MembershipTypesPage from '../pages/admin/settings/MembershipTypesPage';
 import FeeConfigPage from '../pages/admin/settings/FeeConfigPage';
 import PaymentTypesPage from '../pages/admin/settings/PaymentTypesPage';
 import InvoiceConfigPage from '../pages/admin/settings/InvoiceConfigPage';
@@ -62,6 +63,7 @@ export const router = createBrowserRouter([
       { path: 'settings',                    element: <AdminSettingsPage /> },
       { path: 'invoices/:filter',            element: <InvoiceListPage /> },
       { path: 'my-invoices',                  element: <MemberInvoicesPage /> },
+      { path: 'settings/membership-types',   element: <MembershipTypesPage /> },
       { path: 'settings/fees',               element: <FeeConfigPage /> },
       { path: 'settings/payment-types',      element: <PaymentTypesPage /> },
       { path: 'settings/invoice-config',     element: <InvoiceConfigPage /> },

@@ -212,14 +212,13 @@ export async function getInvoiceConfig(): Promise<InvoiceConfig | null> {
   return {
     generationDay: d.generationDay,
     dueDay: d.dueDay,
-    membershipType: d.membershipType,
     updatedAt: d.updatedAt?.toDate(),
     updatedBy: d.updatedBy,
   };
 }
 
 export async function saveInvoiceConfig(
-  config: Pick<InvoiceConfig, 'generationDay' | 'dueDay' | 'membershipType'>,
+  config: Pick<InvoiceConfig, 'generationDay' | 'dueDay'>,
   admin: { id: string; name: string }
 ): Promise<void> {
   await setDoc(
@@ -237,7 +236,6 @@ export async function saveInvoiceConfig(
     changes: [
       { field: 'generationDay', oldValue: null, newValue: config.generationDay },
       { field: 'dueDay', oldValue: null, newValue: config.dueDay },
-      { field: 'membershipType', oldValue: null, newValue: config.membershipType },
     ],
   });
 }

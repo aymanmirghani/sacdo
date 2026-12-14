@@ -28,6 +28,7 @@ export const Collections = {
   USERS: 'users',
   REGISTRATION_REQUESTS: 'registrationRequests',
   MEMBERSHIP_FEES: 'membershipFees',
+  MEMBERSHIP_TYPES: 'membershipTypes',
   PAYMENT_TYPES: 'paymentTypes',
   PAYMENTS: 'payments',
   EVENTS: 'events',

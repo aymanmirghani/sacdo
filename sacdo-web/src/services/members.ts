@@ -9,13 +9,15 @@ import {
   query,
   where,
   orderBy,
+  limit,
   serverTimestamp,
   Timestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions, Collections } from '../firebase';
 import { logAuditEntry } from './audit';
-import type { User, RegistrationRequest, MembershipFee, PaymentType, Payment, Event } from '../types';
+import type { User, RegistrationRequest, MembershipFee, MembershipType, PaymentType, Payment, Event } from '../types';
 
 // ─── Registration ────────────────────────────────────────────────────────────
 
@@ -85,6 +87,7 @@ export async function getAllMembers(): Promise<User[]> {
     isAdmin: d.data().IsAdmin ?? false,
     status: d.data().status,
     createdAt: d.data().createdAt?.toDate(),
+    membershipTypeId: d.data().membershipTypeId,
   }));
 }
 
@@ -100,6 +103,32 @@ export async function updateMember(
     IsAdmin: data.isAdmin,
     status: data.status,
   });
+}
+
+/**
+ * Changes a member's membership type and reprices their outstanding invoices
+ * to match — routed through a Cloud Function because it touches two
+ * collections (users + invoices) and needs the fee mapping looked up server-side.
+ */
+export async function setMemberMembershipType(
+  memberId: string,
+  membershipTypeId: string,
+  admin: { id: string; name: string },
+  context: { memberName: string; oldTypeName: string | null; newTypeName: string }
+): Promise<{ updatedInvoices: number; feeAmount: number | null }> {
+  const fn = httpsCallable(functions, 'setMemberMembershipType');
+  const result = await fn({ memberId, membershipTypeId });
+  const data = result.data as { updatedInvoices: number; feeAmount: number | null };
+  await logAuditEntry({
+    adminId: admin.id,
+    adminName: admin.name,
+    action: 'member_membership_type_changed',
+    collection: Collections.USERS,
+    itemId: memberId,
+    itemDescription: context.memberName,
+    changes: [{ field: 'membershipType', oldValue: context.oldTypeName, newValue: context.newTypeName }],
+  });
+  return data;
 }
 
 // ─── Payments ─────────────────────────────────────────────────────────────────
@@ -155,13 +184,76 @@ export async function deletePaymentType(id: string, admin: { id: string; name: s
   await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'payment_type_deleted', collection: Collections.PAYMENT_TYPES, itemId: id, itemDescription: oldName, changes: [{ field: 'name', oldValue: oldName, newValue: null }] });
 }
 
+// ─── Membership Types ─────────────────────────────────────────────────────────
+
+export async function getMembershipTypes(): Promise<MembershipType[]> {
+  const q = query(collection(db, Collections.MEMBERSHIP_TYPES), orderBy('name'));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({
+    id: d.id,
+    name: d.data().name,
+    description: d.data().description ?? '',
+    isDefault: d.data().isDefault ?? false,
+    createdAt: d.data().createdAt?.toDate(),
+    updatedAt: d.data().updatedAt?.toDate(),
+  }));
+}
+
+/**
+ * Only one membership type may be the default. When `isDefault` is true, every
+ * other type's flag is cleared in the same batch so the invariant always holds.
+ */
+export async function upsertMembershipType(
+  mt: { id?: string; name: string; description: string; isDefault: boolean },
+  admin: { id: string; name: string }
+): Promise<void> {
+  const { id, ...fields } = mt;
+  const batch = writeBatch(db);
+
+  if (fields.isDefault) {
+    const othersSnap = await getDocs(collection(db, Collections.MEMBERSHIP_TYPES));
+    othersSnap.docs.forEach((d) => {
+      if (d.id !== id && d.data().isDefault === true) {
+        batch.update(d.ref, { isDefault: false });
+      }
+    });
+  }
+
+  if (id) {
+    batch.set(doc(db, Collections.MEMBERSHIP_TYPES, id), { ...fields, updatedAt: serverTimestamp() }, { merge: true });
+    await batch.commit();
+    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'membership_type_updated', collection: Collections.MEMBERSHIP_TYPES, itemId: id, itemDescription: fields.name, changes: [{ field: 'name', oldValue: null, newValue: fields.name }] });
+  } else {
+    const ref = doc(collection(db, Collections.MEMBERSHIP_TYPES));
+    batch.set(ref, { ...fields, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    await batch.commit();
+    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'membership_type_created', collection: Collections.MEMBERSHIP_TYPES, itemId: ref.id, itemDescription: fields.name, changes: [{ field: 'name', oldValue: null, newValue: fields.name }] });
+  }
+}
+
+export async function deleteMembershipType(mt: MembershipType, admin: { id: string; name: string }): Promise<void> {
+  if (mt.isDefault) throw new Error('Cannot delete the default membership type. Make another type the default first.');
+
+  const [inUseSnap, feeSnap] = await Promise.all([
+    getDocs(query(collection(db, Collections.USERS), where('membershipTypeId', '==', mt.id), limit(1))),
+    getDocs(query(collection(db, Collections.MEMBERSHIP_FEES), where('membershipTypeId', '==', mt.id), limit(1))),
+  ]);
+  if (!inUseSnap.empty) throw new Error('Cannot delete a membership type that is assigned to members.');
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, Collections.MEMBERSHIP_TYPES, mt.id));
+  feeSnap.docs.forEach((d) => batch.delete(d.ref));
+  await batch.commit();
+  await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'membership_type_deleted', collection: Collections.MEMBERSHIP_TYPES, itemId: mt.id, itemDescription: mt.name, changes: [{ field: 'name', oldValue: mt.name, newValue: null }] });
+}
+
 // ─── Membership Fees ──────────────────────────────────────────────────────────
 
 export async function getMembershipFees(): Promise<MembershipFee[]> {
   const snap = await getDocs(collection(db, Collections.MEMBERSHIP_FEES));
   return snap.docs.map((d) => ({
     id: d.id,
-    membershipType: d.data().membershipType,
+    membershipTypeId: d.data().membershipTypeId,
     amount: d.data().amount,
     description: d.data().description,
     updatedAt: d.data().updatedAt?.toDate(),
@@ -170,16 +262,17 @@ export async function getMembershipFees(): Promise<MembershipFee[]> {
 
 export async function upsertMembershipFee(
   fee: Omit<MembershipFee, 'id' | 'updatedAt'> & { id?: string },
-  admin: { id: string; name: string }
+  admin: { id: string; name: string },
+  membershipTypeName: string
 ): Promise<void> {
   const { id, ...fields } = fee;
   const payload = { ...fields, updatedAt: serverTimestamp() };
   if (id) {
     await setDoc(doc(db, Collections.MEMBERSHIP_FEES, id), payload, { merge: true });
-    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'fee_updated', collection: Collections.MEMBERSHIP_FEES, itemId: id, itemDescription: fields.membershipType, changes: [{ field: 'amount', oldValue: null, newValue: fields.amount }] });
+    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'fee_updated', collection: Collections.MEMBERSHIP_FEES, itemId: id, itemDescription: membershipTypeName, changes: [{ field: 'amount', oldValue: null, newValue: fields.amount }] });
   } else {
     const ref = await addDoc(collection(db, Collections.MEMBERSHIP_FEES), payload);
-    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'fee_created', collection: Collections.MEMBERSHIP_FEES, itemId: ref.id, itemDescription: fields.membershipType, changes: [{ field: 'amount', oldValue: null, newValue: fields.amount }] });
+    await logAuditEntry({ adminId: admin.id, adminName: admin.name, action: 'fee_created', collection: Collections.MEMBERSHIP_FEES, itemId: ref.id, itemDescription: membershipTypeName, changes: [{ field: 'amount', oldValue: null, newValue: fields.amount }] });
   }
 }
 

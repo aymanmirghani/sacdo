@@ -91,6 +91,12 @@ export const approveRegistration = onCall({ secrets: [twilioAccountSid, twilioAu
     throw new HttpsError('internal', `Failed to create auth user: ${e.message}`);
   }
 
+  const defaultTypeSnap = await db
+    .collection('membershipTypes')
+    .where('isDefault', '==', true)
+    .limit(1)
+    .get();
+
   await db.collection('users').doc(authUser.uid).set({
     firstName: req.firstName,
     lastName: req.lastName,
@@ -99,6 +105,7 @@ export const approveRegistration = onCall({ secrets: [twilioAccountSid, twilioAu
     role: 'Member',
     status: 'active',
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(defaultTypeSnap.empty ? {} : { membershipTypeId: defaultTypeSnap.docs[0].id }),
   });
 
   await requestRef.update({

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { getMembershipFees } from '../../../services/members';
 import { getInvoiceConfig, saveInvoiceConfig, generateInvoicesOnDemand, getCurrentPeriod } from '../../../services/invoices';
 import { useAuthStore } from '../../../store/useAuthStore';
 import PeriodSelect from '../../../components/PeriodSelect';
@@ -12,9 +11,8 @@ export default function InvoiceConfigPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [feeTypes, setFeeTypes] = useState<string[]>([]);
   const [selectedPeriod, setSelectedPeriod] = useState(getCurrentPeriod);
-  const [form, setForm] = useState({ generationDay: '1', dueDay: '15', membershipType: '' });
+  const [form, setForm] = useState({ generationDay: '1', dueDay: '15' });
   const [saveMsg, setSaveMsg] = useState('');
   const [saveError, setSaveError] = useState('');
   const [genMsg, setGenMsg] = useState('');
@@ -24,13 +22,9 @@ export default function InvoiceConfigPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [config, fees] = await Promise.all([getInvoiceConfig(), getMembershipFees()]);
-        const types = fees.map((f) => f.membershipType);
-        setFeeTypes(types);
+        const config = await getInvoiceConfig();
         if (config) {
-          setForm({ generationDay: String(config.generationDay), dueDay: String(config.dueDay), membershipType: config.membershipType });
-        } else if (types.length > 0) {
-          setForm((p) => ({ ...p, membershipType: types[0] }));
+          setForm({ generationDay: String(config.generationDay), dueDay: String(config.dueDay) });
         }
       } finally { setLoading(false); }
     }
@@ -43,10 +37,9 @@ export default function InvoiceConfigPage() {
     const dueDay = parseInt(form.dueDay, 10);
     if (isNaN(genDay) || genDay < 1 || genDay > 28) { setSaveError('Generation day must be 1–28.'); return; }
     if (isNaN(dueDay) || dueDay < 1 || dueDay > 28) { setSaveError('Due day must be 1–28.'); return; }
-    if (!form.membershipType) { setSaveError('Please select a membership type.'); return; }
     setSaving(true);
     try {
-      await saveInvoiceConfig({ generationDay: genDay, dueDay, membershipType: form.membershipType }, { id: user!.id, name: `${user!.firstName} ${user!.lastName}` });
+      await saveInvoiceConfig({ generationDay: genDay, dueDay }, { id: user!.id, name: `${user!.firstName} ${user!.lastName}` });
       setSaveMsg('Configuration saved.');
     } catch { setSaveError('Failed to save.'); }
     finally { setSaving(false); }
@@ -89,15 +82,9 @@ export default function InvoiceConfigPage() {
               onChange={(e) => setForm({ ...form, dueDay: e.target.value })}
               className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c]" />
           </div>
-          <div className="mb-4">
-            <label className="block text-sm text-gray-600 mb-1">Membership Type for Invoices</label>
-            <select value={form.membershipType} onChange={(e) => setForm({ ...form, membershipType: e.target.value })}
-              className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c] bg-white">
-              {feeTypes.length === 0
-                ? <option value="">No fee types configured</option>
-                : feeTypes.map((ft) => <option key={ft} value={ft}>{ft}</option>)}
-            </select>
-          </div>
+          <p className="text-xs text-gray-400 mb-4">
+            Each invoice is priced from the member's own membership type and the fee mapped to it in Membership Fees.
+          </p>
           {saveError && <p className="text-red-600 text-sm mb-2">{saveError}</p>}
           {saveMsg && <p className="text-green-600 text-sm mb-2">{saveMsg}</p>}
           <button onClick={handleSave} disabled={saving} className="w-full py-3 rounded-xl bg-[#1a3a5c] text-white font-semibold disabled:opacity-60">

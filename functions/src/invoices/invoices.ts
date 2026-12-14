@@ -22,7 +22,23 @@ const PERIOD_MONTHS_FORWARD = 6;
 interface InvoiceConfig {
   generationDay: number;
   dueDay: number;
-  membershipType: string;
+}
+
+// Builds a map of membershipTypeId -> fee amount, and the id of the default
+// membership type (used to price members with no membershipTypeId of their own).
+async function loadFeesByMembershipType(): Promise<{ feesByType: Map<string, number>; defaultTypeId: string | null }> {
+  const [feesSnap, typesSnap] = await Promise.all([
+    db.collection('membershipFees').get(),
+    db.collection('membershipTypes').where('isDefault', '==', true).limit(1).get(),
+  ]);
+
+  const feesByType = new Map<string, number>();
+  feesSnap.docs.forEach((d) => {
+    const data = d.data();
+    if (data.membershipTypeId) feesByType.set(data.membershipTypeId, data.amount ?? 0);
+  });
+
+  return { feesByType, defaultTypeId: typesSnap.empty ? null : typesSnap.docs[0].id };
 }
 
 async function buildAndCreateInvoices(
@@ -33,14 +49,7 @@ async function buildAndCreateInvoices(
 ): Promise<number> {
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  // Look up the base amount from membershipFees
-  const feeSnap = await db
-    .collection('membershipFees')
-    .where('membershipType', '==', config.membershipType)
-    .limit(1)
-    .get();
-
-  const baseAmount: number = feeSnap.empty ? 40 : (feeSnap.docs[0].data().amount ?? 40);
+  const { feesByType, defaultTypeId } = await loadFeesByMembershipType();
 
   // Build due date: dueDay of current month
   const dueDate = new Date(now.getFullYear(), now.getMonth(), config.dueDay);
@@ -55,6 +64,17 @@ async function buildAndCreateInvoices(
     if (!member) continue;
     const memberId = memberDoc.id;
     const memberName = `${member.firstName} ${member.lastName}`;
+
+    // Invoice amount is driven by the member's own membership type, falling
+    // back to the org's default type for members with none set.
+    const membershipTypeId: string | undefined = member.membershipTypeId ?? defaultTypeId ?? undefined;
+    const baseAmount = membershipTypeId ? feesByType.get(membershipTypeId) : undefined;
+
+    // No fee mapped for this member's type, or the mapped fee is 0 — no invoice.
+    if (!baseAmount || baseAmount <= 0) {
+      console.log(`Skipping ${memberId}: no positive fee mapped for membership type ${membershipTypeId ?? '(none)'}.`);
+      continue;
+    }
 
     // Check if invoice for this period already exists
     const existing = await db

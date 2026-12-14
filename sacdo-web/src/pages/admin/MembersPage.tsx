@@ -1,25 +1,35 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, FileText } from 'lucide-react';
-import { getAllMembers, updateMember } from '../../services/members';
-import type { User } from '../../types';
+import { getAllMembers, updateMember, getMembershipTypes, setMemberMembershipType } from '../../services/members';
+import { useAuthStore } from '../../store/useAuthStore';
+import type { User, MembershipType } from '../../types';
 import clsx from 'clsx';
 
-type EditForm = { firstName: string; lastName: string; phone: string; email: string; isAdmin: boolean; status: 'active' | 'inactive' };
+type EditForm = { firstName: string; lastName: string; phone: string; email: string; isAdmin: boolean; status: 'active' | 'inactive'; membershipTypeId: string };
 
 export default function AdminMembersPage() {
   const navigate = useNavigate();
+  const { user: currentUser } = useAuthStore();
   const [members, setMembers] = useState<User[]>([]);
+  const [types, setTypes] = useState<MembershipType[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<User | null>(null);
-  const [form, setForm] = useState<EditForm>({ firstName: '', lastName: '', phone: '', email: '', isAdmin: false, status: 'active' });
+  const [form, setForm] = useState<EditForm>({ firstName: '', lastName: '', phone: '', email: '', isAdmin: false, status: 'active', membershipTypeId: '' });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [typeChangeMsg, setTypeChangeMsg] = useState('');
+
+  const typeName = (id?: string) => types.find((t) => t.id === id)?.name ?? '—';
 
   async function load() {
     setLoading(true);
-    try { setMembers(await getAllMembers()); }
+    try {
+      const [m, t] = await Promise.all([getAllMembers(), getMembershipTypes()]);
+      setMembers(m);
+      setTypes(t);
+    }
     finally { setLoading(false); }
   }
 
@@ -36,8 +46,9 @@ export default function AdminMembersPage() {
   });
 
   function openEdit(m: User) {
-    setForm({ firstName: m.firstName, lastName: m.lastName, phone: m.phone, email: m.email, isAdmin: m.isAdmin, status: m.status });
+    setForm({ firstName: m.firstName, lastName: m.lastName, phone: m.phone, email: m.email, isAdmin: m.isAdmin, status: m.status, membershipTypeId: m.membershipTypeId ?? '' });
     setFormError('');
+    setTypeChangeMsg('');
     setEditing(m);
   }
 
@@ -47,8 +58,26 @@ export default function AdminMembersPage() {
       return;
     }
     setSaving(true);
+    setTypeChangeMsg('');
     try {
-      await updateMember(editing!.id, form);
+      const { firstName, lastName, phone, email, isAdmin, status } = form;
+      await updateMember(editing!.id, { firstName, lastName, phone, email, isAdmin, status });
+
+      const oldTypeId = editing!.membershipTypeId ?? '';
+      if (form.membershipTypeId && form.membershipTypeId !== oldTypeId) {
+        const result = await setMemberMembershipType(
+          editing!.id,
+          form.membershipTypeId,
+          { id: currentUser!.id, name: `${currentUser!.firstName} ${currentUser!.lastName}` },
+          { memberName: `${firstName} ${lastName}`, oldTypeName: oldTypeId ? typeName(oldTypeId) : null, newTypeName: typeName(form.membershipTypeId) }
+        );
+        if (result.feeAmount === null) {
+          setTypeChangeMsg(`Membership type updated. No fee is mapped to ${typeName(form.membershipTypeId)}, so existing invoices were left unchanged.`);
+        } else if (result.updatedInvoices > 0) {
+          setTypeChangeMsg(`Membership type updated. ${result.updatedInvoices} outstanding invoice(s) repriced to $${result.feeAmount.toFixed(2)}.`);
+        }
+      }
+
       setEditing(null);
       load();
     } catch { setFormError('Failed to save. Please try again.'); }
@@ -94,6 +123,7 @@ export default function AdminMembersPage() {
               </div>
               <p className="text-sm text-gray-500">{m.phone}</p>
               <p className="text-sm text-gray-500">{m.email}</p>
+              <p className="text-sm text-gray-500">Membership: <span className="text-gray-700 font-medium">{typeName(m.membershipTypeId)}</span></p>
               <div className="flex gap-2 mt-3">
                 <button onClick={() => openEdit(m)} className="flex-1 py-1.5 rounded-xl border border-[#1a3a5c] text-[#1a3a5c] text-sm font-medium">Edit</button>
                 <button onClick={() => navigate(`/admin/members/${m.id}`)} className="flex-1 py-1.5 rounded-xl border border-gray-300 text-gray-600 text-sm font-medium flex items-center justify-center gap-1">
@@ -137,6 +167,16 @@ export default function AdminMembersPage() {
                 />
               </div>
             ))}
+            <div className="mb-4">
+              <label className="block text-sm text-gray-600 mb-1">Membership Type</label>
+              <select value={form.membershipTypeId} onChange={(e) => setForm({ ...form, membershipTypeId: e.target.value })}
+                className="w-full border border-gray-300 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a3a5c] bg-white">
+                {types.length === 0
+                  ? <option value="">No membership types configured</option>
+                  : types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <p className="text-xs text-gray-400 mt-1">Changing this reprices any outstanding (unpaid) invoices.</p>
+            </div>
             <div className="flex justify-between items-center py-3 border-t border-gray-100">
               <span className="text-sm text-gray-700">Administrator</span>
               <button onClick={() => setForm({ ...form, isAdmin: !form.isAdmin })}
@@ -162,6 +202,15 @@ export default function AdminMembersPage() {
             <button onClick={handleSave} disabled={saving} className="flex-1 py-3 rounded-xl bg-[#1a3a5c] text-white text-sm font-semibold disabled:opacity-60">
               {saving ? 'Saving…' : 'Save'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {typeChangeMsg && (
+        <div className="fixed inset-x-0 bottom-0 z-[220] p-4 safe-bottom">
+          <div className="bg-[#1a3a5c] text-white rounded-xl px-4 py-3 text-sm flex items-start gap-3 shadow-lg">
+            <span className="flex-1">{typeChangeMsg}</span>
+            <button onClick={() => setTypeChangeMsg('')} className="font-semibold shrink-0">OK</button>
           </div>
         </div>
       )}
