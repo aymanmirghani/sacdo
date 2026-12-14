@@ -119,7 +119,10 @@ export async function setMemberMembershipType(
   const fn = httpsCallable(functions, 'setMemberMembershipType');
   const result = await fn({ memberId, membershipTypeId });
   const data = result.data as { updatedInvoices: number; feeAmount: number | null };
-  await logAuditEntry({
+
+  // The type change and invoice repricing already happened server-side above —
+  // don't let a flaky audit-log write make a successful change look failed.
+  logAuditEntry({
     adminId: admin.id,
     adminName: admin.name,
     action: 'member_membership_type_changed',
@@ -127,7 +130,8 @@ export async function setMemberMembershipType(
     itemId: memberId,
     itemDescription: context.memberName,
     changes: [{ field: 'membershipType', oldValue: context.oldTypeName, newValue: context.newTypeName }],
-  });
+  }).catch((err) => console.error('Failed to write audit log for membership type change:', err));
+
   return data;
 }
 
