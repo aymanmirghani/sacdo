@@ -1,12 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { useAuthStore } from '../../store/useAuthStore';
-import {
-  getMemberInvoices,
-  setAutoPayEnrollment,
-  createPaymentIntent,
-  createSetupIntent,
-} from '../../services/invoices';
+import { getMemberInvoices, createPaymentIntent } from '../../services/invoices';
 import PaymentModal from '../../components/PaymentModal';
 import type { Invoice } from '../../types';
 
@@ -20,12 +16,13 @@ const STATUS_STYLES: Record<string, string> = {
 
 interface PaymentState {
   clientSecret: string;
-  mode: 'payment' | 'setup';
   invoiceId: string;
 }
 
 export default function MemberInvoicesPage() {
   const { user } = useAuthStore();
+  // Auto-pay is managed on the profile; admins reach theirs under /admin.
+  const profilePath = useLocation().pathname.startsWith('/admin') ? '/admin/profile' : '/member/profile';
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [payment, setPayment] = useState<PaymentState | null>(null);
@@ -46,7 +43,7 @@ export default function MemberInvoicesPage() {
     setActionId(invoice.id);
     try {
       const { clientSecret } = await createPaymentIntent(invoice.id);
-      setPayment({ clientSecret, mode: 'payment', invoiceId: invoice.id });
+      setPayment({ clientSecret, invoiceId: invoice.id });
     } catch {
       alert('Failed to start payment. Please try again.');
     } finally {
@@ -54,41 +51,9 @@ export default function MemberInvoicesPage() {
     }
   }
 
-  async function handleToggleAutoPay(invoice: Invoice) {
-    const next = !invoice.autoPayEnabled;
-    setActionId(invoice.id);
-    try {
-      if (next && !user?.stripePaymentMethodId) {
-        // No saved card — set up one first; the webhook enrolls once it succeeds
-        const { setupIntentClientSecret } = await createSetupIntent(undefined, true);
-        setPayment({ clientSecret: setupIntentClientSecret, mode: 'setup', invoiceId: invoice.id });
-      } else {
-        // Auto-pay is a member-level setting — it applies to every outstanding invoice
-        await setAutoPayEnrollment(next);
-        setInvoices((prev) =>
-          prev.map((inv) => inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: next })
-        );
-      }
-    } catch {
-      alert('Failed to update auto-pay preference.');
-    } finally {
-      setActionId(null);
-    }
-  }
-
   async function handlePaymentSuccess() {
-    const mode = payment?.mode;
     setPayment(null);
-    if (mode === 'setup') {
-      // Card saved — the setup_intent.succeeded webhook enrols the member, but
-      // enrol here too so the toggle reflects it without waiting on the webhook.
-      await setAutoPayEnrollment(true);
-      setInvoices((prev) =>
-        prev.map((inv) => inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: true })
-      );
-    } else {
-      await load();
-    }
+    await load();
   }
 
   return (
@@ -140,23 +105,16 @@ export default function MemberInvoicesPage() {
               {/* Actions for unpaid invoices */}
               {invoice.status !== 'paid' && (
                 <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between gap-3">
-                  {/* AutoPay toggle */}
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-gray-600">Auto Pay</span>
-                    <button
-                      onClick={() => handleToggleAutoPay(invoice)}
-                      disabled={actionId !== null}
-                      className={clsx(
-                        'relative w-10 h-6 rounded-full transition-colors disabled:opacity-50',
-                        invoice.autoPayEnabled ? 'bg-[#1a3a5c]' : 'bg-gray-300'
-                      )}
-                    >
-                      <span className={clsx(
-                        'absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform',
-                        invoice.autoPayEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                      )} />
-                    </button>
-                  </div>
+                  {/* Auto Pay status — enrollment is managed on the Profile page */}
+                  {invoice.autoPayEnabled ? (
+                    <Link to={profilePath} className="text-xs font-medium text-[#1a3a5c] bg-blue-50 px-2 py-1 rounded-full">
+                      Auto Pay on
+                    </Link>
+                  ) : (
+                    <Link to={profilePath} className="text-xs text-gray-400 underline">
+                      Set up Auto Pay
+                    </Link>
+                  )}
 
                   {/* Pay Now */}
                   <button
@@ -177,7 +135,7 @@ export default function MemberInvoicesPage() {
       {payment && (
         <PaymentModal
           clientSecret={payment.clientSecret}
-          mode={payment.mode}
+          mode="payment"
           onSuccess={handlePaymentSuccess}
           onClose={() => setPayment(null)}
         />

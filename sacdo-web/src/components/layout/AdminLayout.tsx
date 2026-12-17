@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { LayoutDashboard, UserCheck, Users, Calendar, Settings, Receipt } from 'lucide-react';
+import { LayoutDashboard, UserCheck, Users, Calendar, Settings, Receipt, User } from 'lucide-react';
 import clsx from 'clsx';
 
 const tabs = [
@@ -8,6 +8,7 @@ const tabs = [
   { to: '/admin/members',      icon: Users,           label: 'Members' },
   { to: '/admin/events',       icon: Calendar,        label: 'Events' },
   { to: '/admin/my-invoices',  icon: Receipt,         label: 'My Invoices' },
+  { to: '/admin/profile',      icon: User,            label: 'Profile' },
   { to: '/admin/settings',     icon: Settings,        label: 'Settings' },
 ];
 

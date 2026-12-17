@@ -63,6 +63,7 @@ export const router = createBrowserRouter([
       { path: 'settings',                    element: <AdminSettingsPage /> },
       { path: 'invoices/:filter',            element: <InvoiceListPage /> },
       { path: 'my-invoices',                  element: <MemberInvoicesPage /> },
+      { path: 'profile',                     element: <MemberProfilePage /> },
       { path: 'settings/membership-types',   element: <MembershipTypesPage /> },
       { path: 'settings/fees',               element: <FeeConfigPage /> },
       { path: 'settings/payment-types',      element: <PaymentTypesPage /> },

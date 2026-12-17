@@ -1,16 +1,32 @@
+import clsx from 'clsx';
 import { useAuthStore } from '../../store/useAuthStore';
-import { signOut } from '../../services/auth';
+import { signOut, loadCurrentUser } from '../../services/auth';
 import { isBiometricEnabled, disableBiometric } from '../../services/biometric';
 import { getMembershipTypes } from '../../services/members';
+import { setAutoPayEnrollment, createSetupIntent } from '../../services/invoices';
+import PaymentModal from '../../components/PaymentModal';
 import { useEffect, useState } from 'react';
 import type { MembershipType } from '../../types';
 
 export default function MemberProfilePage() {
-  const { user, clear } = useAuthStore();
+  const { user, clear, setUser } = useAuthStore();
   const [biometricEnabled, setBiometricEnabled] = useState(isBiometricEnabled());
   const [types, setTypes] = useState<MembershipType[]>([]);
+  const [autoPayBusy, setAutoPayBusy] = useState(false);
+  const [autoPayError, setAutoPayError] = useState('');
+  const [setupSecret, setSetupSecret] = useState<string | null>(null);
 
   useEffect(() => { getMembershipTypes().then(setTypes); }, []);
+
+  // The signed-in user is cached from login; re-read it so auto-pay and the
+  // saved card reflect any change made since (e.g. by an admin or a webhook).
+  async function refreshUser() {
+    const fresh = await loadCurrentUser();
+    if (fresh) setUser(fresh);
+  }
+  useEffect(() => {
+    loadCurrentUser().then((fresh) => { if (fresh) setUser(fresh); });
+  }, [setUser]);
 
   if (!user) return null;
 
@@ -19,6 +35,44 @@ export default function MemberProfilePage() {
   async function handleSignOut() {
     await signOut();
     clear();
+  }
+
+  async function handleToggleAutoPay() {
+    if (!user) return;
+    const next = !user.autoPayEnabled;
+    setAutoPayError('');
+    setAutoPayBusy(true);
+    try {
+      if (next && !user.stripePaymentMethodId) {
+        // No saved card — collect one first; enrollment completes on success.
+        const { setupIntentClientSecret } = await createSetupIntent(undefined, true);
+        setSetupSecret(setupIntentClientSecret);
+      } else {
+        // Member-level setting: also applies to every unpaid invoice.
+        await setAutoPayEnrollment(next);
+        setUser({ ...user, autoPayEnabled: next });
+      }
+    } catch {
+      setAutoPayError('Failed to update Auto Pay. Please try again.');
+    } finally {
+      setAutoPayBusy(false);
+    }
+  }
+
+  async function handleCardSaved() {
+    setSetupSecret(null);
+    setAutoPayBusy(true);
+    try {
+      // The setup_intent.succeeded webhook enrolls too; enroll here so the
+      // switch reflects it without waiting on the webhook.
+      await setAutoPayEnrollment(true);
+      setUser({ ...user!, autoPayEnabled: true });
+      await refreshUser();
+    } catch {
+      setAutoPayError('Your card was saved, but enabling Auto Pay failed. Please try again.');
+    } finally {
+      setAutoPayBusy(false);
+    }
   }
 
   function handleDisableBiometric() {
@@ -65,6 +119,38 @@ export default function MemberProfilePage() {
           </div>
         </div>
 
+        {/* Auto Pay */}
+        <div className="bg-white rounded-2xl p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-gray-800">Auto Pay</p>
+              <p className="text-xs text-gray-400">
+                {user.stripePaymentMethodId ? 'Card on file' : 'No card on file — you will be asked to add one'}
+              </p>
+            </div>
+            <button
+              onClick={handleToggleAutoPay}
+              disabled={autoPayBusy}
+              aria-label={user.autoPayEnabled ? 'Turn off Auto Pay' : 'Turn on Auto Pay'}
+              className={clsx(
+                'relative w-10 h-6 rounded-full transition-colors flex-shrink-0 disabled:opacity-50',
+                user.autoPayEnabled ? 'bg-[#1a3a5c]' : 'bg-gray-300'
+              )}
+            >
+              <span className={clsx(
+                'absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform',
+                user.autoPayEnabled ? 'translate-x-4' : 'translate-x-0.5'
+              )} />
+            </button>
+          </div>
+          <p className="text-xs text-gray-500 mt-3">
+            {user.autoPayEnabled
+              ? 'Each monthly invoice is charged to your saved card on the day it is issued. Unpaid invoices are charged at the next billing run.'
+              : 'Turn on to have each monthly invoice charged to your saved card on the day it is issued.'}
+          </p>
+          {autoPayError && <p className="text-red-600 text-xs mt-2">{autoPayError}</p>}
+        </div>
+
         {/* Biometric setting */}
         {biometricEnabled && (
           <div className="bg-white rounded-2xl p-4 shadow-sm flex items-center justify-between">
@@ -88,6 +174,17 @@ export default function MemberProfilePage() {
           Sign Out
         </button>
       </div>
+
+      {setupSecret && (
+        <PaymentModal
+          clientSecret={setupSecret}
+          mode="setup"
+          title="Set Up Auto Pay"
+          subtitle="Save a card to be charged automatically for your monthly invoices."
+          onSuccess={handleCardSaved}
+          onClose={() => setSetupSecret(null)}
+        />
+      )}
     </div>
   );
 }
