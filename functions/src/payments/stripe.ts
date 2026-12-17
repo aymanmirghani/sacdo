@@ -203,7 +203,7 @@ export const handleStripeWebhook = onRequest(
             await db.collection('invoices').doc(invoiceId).update({
               status: 'paid',
               paidDate: admin.firestore.FieldValue.serverTimestamp(),
-              paymentMethod: 'Credit Card',
+              paymentMethod: pi.metadata?.autoPay === '1' ? 'Credit Card (Auto Pay)' : 'Credit Card',
               stripePaymentIntentId: pi.id,
               // Present only when an admin recorded the payment for the member.
               ...(pi.metadata?.processedBy ? { processedBy: pi.metadata.processedBy } : {}),
@@ -285,7 +285,9 @@ export async function processAutoPayInvoices(): Promise<void> {
           payment_method: user.stripePaymentMethodId,
           confirm: true,
           off_session: true,
-          metadata: { invoiceId },
+          // autoPay tells the payment_intent.succeeded webhook to keep the
+          // "(Auto Pay)" label rather than relabel it as a manual card payment.
+          metadata: { invoiceId, autoPay: '1' },
         },
         { idempotencyKey: `autopay-${invoiceId}` }
       );
