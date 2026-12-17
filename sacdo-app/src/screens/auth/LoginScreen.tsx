@@ -14,7 +14,9 @@ type Props = {
 };
 
 function formatPhone(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 10);
+  // US area codes never start with 1, so a leading 1 is the country code —
+  // drop it rather than let it push the last digit off the end.
+  const digits = raw.replace(/\D/g, '').replace(/^1/, '').slice(0, 10);
   if (digits.length === 0) return '';
   if (digits.length <= 3) return `(${digits}`;
   if (digits.length <= 6) return `(${digits.slice(0, 3)})${digits.slice(3)}`;

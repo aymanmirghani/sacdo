@@ -57,10 +57,18 @@ export default function AdminMembersPage() {
       setFormError('All fields are required.');
       return;
     }
+    // Store phones as +1 plus a 10-digit US number, the form login looks up
+    // and SMS needs. A leading 1 is the country code, not part of the number.
+    const phoneDigits = form.phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+    if (!/^[2-9]\d{9}$/.test(phoneDigits)) {
+      setFormError('Please enter a complete 10-digit US phone number.');
+      return;
+    }
+    const phone = `+1${phoneDigits}`;
     setSaving(true);
     setTypeChangeMsg('');
     try {
-      const { firstName, lastName, phone, email, isAdmin, status } = form;
+      const { firstName, lastName, email, isAdmin, status } = form;
       await updateMember(editing!.id, { firstName, lastName, phone, email, isAdmin, status });
 
       const oldTypeId = editing!.membershipTypeId ?? '';
