@@ -48,7 +48,7 @@ export default function MemberProfilePage() {
         const { setupIntentClientSecret } = await createSetupIntent(undefined, true);
         setSetupSecret(setupIntentClientSecret);
       } else {
-        // Member-level setting: also applies to every unpaid invoice.
+        // Member-level setting: applies to invoices generated from now on.
         await setAutoPayEnrollment(next);
         setUser({ ...user, autoPayEnabled: next });
       }
@@ -145,8 +145,8 @@ export default function MemberProfilePage() {
           </div>
           <p className="text-xs text-gray-500 mt-3">
             {user.autoPayEnabled
-              ? 'Each monthly invoice is charged to your saved card on the day it is issued. Unpaid invoices are charged at the next billing run.'
-              : 'Turn on to have each monthly invoice charged to your saved card on the day it is issued.'}
+              ? 'Each new monthly invoice is charged to your saved card on the day it is issued. Invoices issued before you turned on Auto Pay are not charged automatically — please pay those from the Invoices page.'
+              : 'Turn on to have each new monthly invoice charged to your saved card on the day it is issued. Invoices already issued are not affected.'}
           </p>
           {autoPayError && <p className="text-red-600 text-xs mt-2">{autoPayError}</p>}
         </div>

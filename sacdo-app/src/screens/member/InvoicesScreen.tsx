@@ -25,7 +25,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function InvoicesScreen() {
-  const { user } = useAuthStore();
+  const { user, setUser } = useAuthStore();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,13 +76,19 @@ export default function InvoicesScreen() {
   }
 
   async function handleToggleAutoPay(invoice: Invoice) {
-    const next = !invoice.autoPayEnabled;
+    // Auto-pay is a member-level enrollment that covers invoices generated after
+    // sign-up, so the switch shows the member's setting, not this invoice's flag.
+    const next = !user?.autoPayEnabled;
 
-    // Auto-pay is a member-level setting — it applies to every outstanding invoice
-    const applyLocally = (value: boolean) =>
-      setInvoices((prev) =>
-        prev.map((inv) => (inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: value }))
-      );
+    const applyLocally = (value: boolean) => {
+      if (user) setUser({ ...user, autoPayEnabled: value });
+      // Opting out also clears the flag on unpaid invoices server-side.
+      if (!value) {
+        setInvoices((prev) =>
+          prev.map((inv) => (inv.status === 'paid' ? inv : { ...inv, autoPayEnabled: false }))
+        );
+      }
+    };
 
     if (next && !user?.stripePaymentMethodId) {
       // No saved card — collect one via SetupIntent first
@@ -172,7 +178,7 @@ export default function InvoicesScreen() {
                 <View style={styles.autoPayRow}>
                   <Text variant="bodySmall">Auto Pay</Text>
                   <Switch
-                    value={item.autoPayEnabled ?? false}
+                    value={user?.autoPayEnabled ?? false}
                     onValueChange={() => handleToggleAutoPay(item)}
                     disabled={setupId === item.id}
                   />

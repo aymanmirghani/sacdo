@@ -20,9 +20,10 @@ function isAdminUser(user: admin.firestore.DocumentData): boolean {
   return user.IsAdmin === true && user.status === 'active';
 }
 
-// Auto-pay is a member-level enrollment mirrored onto each of their invoices:
-// invoice generation seeds new invoices from users/{id}.autoPayEnabled, and
-// processAutoPayInvoices charges off the per-invoice flag.
+// Auto-pay is a member-level enrollment: invoice generation seeds each new
+// invoice from users/{id}.autoPayEnabled, and processAutoPayInvoices charges
+// off that per-invoice flag. Enrolling therefore only covers invoices generated
+// after the member signs up; invoices issued earlier are never auto-charged.
 async function applyAutoPayEnrollment(
   memberId: string,
   enabled: boolean,
@@ -31,6 +32,10 @@ async function applyAutoPayEnrollment(
   const update: Record<string, unknown> = { autoPayEnabled: enabled };
   if (paymentMethodId) update.stripePaymentMethodId = paymentMethodId;
   await db.collection('users').doc(memberId).update(update);
+
+  // Turning auto-pay on leaves existing invoices alone. Turning it off also
+  // clears the flag on any unpaid invoice, so nothing is charged after opting out.
+  if (enabled) return;
 
   const snap = await db
     .collection('invoices')
@@ -41,7 +46,7 @@ async function applyAutoPayEnrollment(
   if (snap.empty) return;
 
   const batch = db.batch();
-  snap.docs.forEach((d) => batch.update(d.ref, { autoPayEnabled: enabled }));
+  snap.docs.forEach((d) => batch.update(d.ref, { autoPayEnabled: false }));
   await batch.commit();
 }
 
