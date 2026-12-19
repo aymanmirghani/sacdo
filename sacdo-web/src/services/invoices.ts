@@ -15,6 +15,7 @@ import { httpsCallable } from 'firebase/functions';
 import { db, functions, Collections } from '../firebase';
 import { logAuditEntry } from './audit';
 import type { Invoice, InvoiceConfig } from '../types';
+import { getMembersWithoutAutoPay } from './members';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -169,6 +170,7 @@ export async function setAutoPayEnrollment(enabled: boolean, memberId?: string):
 
 export interface DashboardStats {
   activeMembers: number;
+  withoutAutoPay: number;
   thisMonth: { count: number; amount: number };
   lastMonth: { count: number; amount: number };
   pending: { count: number; amount: number };
@@ -180,12 +182,13 @@ export interface DashboardStats {
 export async function getDashboardStats(): Promise<DashboardStats> {
   const { current, last } = currentAndLastPeriod();
 
-  const [usersSnap, thisSnap, lastSnap, pendingSnap, overdueSnap] = await Promise.all([
+  const [usersSnap, thisSnap, lastSnap, pendingSnap, overdueSnap, withoutAutoPay] = await Promise.all([
     getDocs(query(collection(db, Collections.USERS), where('status', '==', 'active'))),
     getDocs(query(collection(db, Collections.INVOICES), where('period', '==', current))),
     getDocs(query(collection(db, Collections.INVOICES), where('period', '==', last))),
     getDocs(query(collection(db, Collections.INVOICES), where('status', '==', 'pending'))),
     getDocs(query(collection(db, Collections.INVOICES), where('status', '==', 'overdue'))),
+    getMembersWithoutAutoPay(),
   ]);
 
   const sum = (docs: any[]) => docs.reduce((s, d) => s + (d.data().amount ?? 0), 0);
@@ -196,6 +199,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 
   return {
     activeMembers: usersSnap.size,
+    withoutAutoPay: withoutAutoPay.length,
     thisMonth: { count: thisDocs.length, amount: sum(thisDocs) },
     lastMonth: { count: lastDocs.length, amount: sum(lastDocs) },
     pending: { count: pendingSnap.size, amount: sum(pendingSnap.docs) },

@@ -8,3 +8,4 @@ export { onNewRegistrationRequest, approveRegistration, rejectRegistration } fro
 export { setMemberMembershipType } from './members/membershipType';
 export { generateMonthlyInvoices, generateInvoicesOnDemand, onInvoicePaid } from './invoices/invoices';
 export { createPaymentIntent, createSetupIntent, setAutoPayEnrollment, handleStripeWebhook } from './payments/stripe';
+export { sendAutoPayReminders } from './payments/autoPayReminders';

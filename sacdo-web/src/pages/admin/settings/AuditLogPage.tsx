@@ -11,6 +11,7 @@ const ACTION_LABELS: Record<string, string> = {
   payment_type_updated:    'Payment Type Updated',
   payment_type_deleted:    'Payment Type Deleted',
   invoice_config_updated:  'Invoice Config Updated',
+  autopay_reminders_sent:  'Auto Pay Reminders Sent',
 };
 
 const ACTION_COLORS: Record<string, string> = {
@@ -20,6 +21,7 @@ const ACTION_COLORS: Record<string, string> = {
   payment_type_updated:   'bg-yellow-100 text-yellow-800',
   payment_type_deleted:   'bg-red-100 text-red-800',
   invoice_config_updated: 'bg-blue-100 text-blue-800',
+  autopay_reminders_sent: 'bg-purple-100 text-purple-800',
 };
 
 function fmtVal(v: string | number | null) {

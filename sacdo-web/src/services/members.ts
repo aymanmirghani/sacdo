@@ -313,3 +313,61 @@ export async function upsertEvent(event: Partial<Event> & { id?: string }): Prom
 export async function deleteEvent(eventId: string): Promise<void> {
   await deleteDoc(doc(db, Collections.EVENTS, eventId));
 }
+
+export interface MemberWithoutAutoPay {
+  id: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  membershipTypeName: string;
+  fee: number;
+  hasSavedCard: boolean;
+}
+
+/**
+ * Billed members who have not enrolled in auto-pay: active Members whose
+ * membership type (or the default type, when they have none) maps to a fee
+ * above zero. Mirrors findMembersWithoutAutoPay in
+ * functions/src/payments/autoPayReminders.ts, which picks the SMS recipients.
+ */
+export async function getMembersWithoutAutoPay(): Promise<MemberWithoutAutoPay[]> {
+  const [membersSnap, fees, types] = await Promise.all([
+    getDocs(query(
+      collection(db, Collections.USERS),
+      where('role', '==', 'Member'),
+      where('status', '==', 'active')
+    )),
+    getMembershipFees(),
+    getMembershipTypes(),
+  ]);
+
+  const feeByType = new Map(fees.map((f) => [f.membershipTypeId, f.amount ?? 0]));
+  const typeName = new Map(types.map((t) => [t.id, t.name]));
+  const defaultTypeId = types.find((t) => t.isDefault)?.id;
+
+  const result: MemberWithoutAutoPay[] = [];
+  membersSnap.docs.forEach((d) => {
+    const m = d.data();
+    if (m.autoPayEnabled === true) return;
+    const typeId: string | undefined = m.membershipTypeId ?? defaultTypeId;
+    const fee = typeId ? feeByType.get(typeId) ?? 0 : 0;
+    if (fee <= 0) return;
+    result.push({
+      id: d.id,
+      firstName: m.firstName ?? '',
+      lastName: m.lastName ?? '',
+      phone: m.phone ?? '',
+      membershipTypeName: typeName.get(typeId!) ?? '—',
+      fee,
+      hasSavedCard: !!m.stripePaymentMethodId,
+    });
+  });
+  return result.sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName));
+}
+
+/** Texts every billed member who is not enrolled in auto-pay. Admin only. */
+export async function sendAutoPayReminders(): Promise<{ sent: number; failed: number; skipped: number }> {
+  const fn = httpsCallable(functions, 'sendAutoPayReminders');
+  const result = await fn({});
+  return result.data as { sent: number; failed: number; skipped: number };
+}
